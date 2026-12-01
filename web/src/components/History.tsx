@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DB, Mode, Session } from "../../../shared/types.ts";
 import { done, exMap, fmtDate, fmtSets, isLight, LIGHT_DEFAULT, lightLabel, sessionLabel } from "../../../shared/logic.ts";
 import { cx, go, markStyle, useDeleteSession, useSaveSession } from "../lib.ts";
+import { exportName, saveFile, toCSV } from "../export.ts";
 import { FEEL, Rating, SessionEditor } from "./Session.tsx";
 import { Field, input, LightPicker, pill, Segmented } from "./ui.tsx";
 
@@ -59,7 +60,26 @@ export function HistoryPage({ db }: { db: DB }) {
           </div>
         </section>
       ))}
+      <Export db={db} />
     </div>
+  );
+}
+
+/** Take the data elsewhere: a spreadsheet of every set, or the whole database as a backup. */
+function Export({ db }: { db: DB }) {
+  return (
+    <section className="mt-10 rounded-2xl bg-mat p-4">
+      <h2 className="font-semibold">Export</h2>
+      <p className="mt-1 mb-3 text-sm text-mute">Spreadsheet: one row per set (date, exercise, weight, reps, goal, notes). Full backup: everything, as one JSON file.</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button onClick={() => saveFile(exportName("csv"), "text/csv", toCSV(db))} className={cx(pill, "h-12")}>
+          Spreadsheet (CSV)
+        </button>
+        <button onClick={() => saveFile(exportName("json"), "application/json", JSON.stringify(db, null, 1))} className={cx(pill, "h-12")}>
+          Full backup (JSON)
+        </button>
+      </div>
+    </section>
   );
 }
 

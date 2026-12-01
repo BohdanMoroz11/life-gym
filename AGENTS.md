@@ -39,6 +39,7 @@ shared/
   library.ts  starter exercises and the two starter programs
 web/src/
   lib.ts      useDB, offline-tolerant saving (localStorage "gym.pending" queue), router, helpers
+  export.ts   CSV (one row per set) and JSON backup, from the History tab; phones get the share sheet, not a blob link
   components/ Today (start screen + live session), Session (SessionEditor, ExerciseCard, SetInput, NextTime, SessionBar, FinishSheet),
               Program (page, ProgramEditor, ProgramSheet), Exercises (database page, ExerciseForm/Sheet, ExercisePicker),
               History (list + SessionPage editing), Progress (tiles, calendar, muscles, tips, bests, exercise trends), ExercisePage (summary, chart, history, setup),
