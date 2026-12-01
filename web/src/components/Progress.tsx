@@ -1,7 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DB, Group, Mode } from "../../../shared/types.ts";
-import { daysBetween, equipLabel, fmtDate, fmtW, GROUP_LABEL, isLight, logged, programOf, programsWith, sessionLabel, series, setsByGroup, stalledFor, tips, trend, weekStart, weekStreak, type Point, type Tip, type Trend } from "../../../shared/logic.ts";
+import type { DB, Mode, Muscle } from "../../../shared/types.ts";
+import {
+  agoLabel,
+  change,
+  daysBetween,
+  fmtDate,
+  fmtSets,
+  fmtW,
+  isLight,
+  logged,
+  MUSCLES,
+  muscleSets,
+  programOf,
+  programsWith,
+  recentBests,
+  REGIONS,
+  sessionLabel,
+  series,
+  stalledFor,
+  tips,
+  trend,
+  weekStart,
+  weekStreak,
+  windows,
+  type Point,
+  type Tip,
+  type Trend,
+} from "../../../shared/logic.ts";
 import { cx, dayColor, go, markStyle } from "../lib.ts";
+import { pill } from "./ui.tsx";
 
 export function ProgressPage({ db }: { db: DB }) {
   const real = logged(db);
@@ -27,29 +54,188 @@ export function ProgressPage({ db }: { db: DB }) {
         )}
       </p>
 
+      <Tiles db={db} />
+
       <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-2 [&>*]:min-w-0">
+        <div className="space-y-8">
+          <section>
+            <h2 className="mb-3 font-semibold">When you trained</h2>
+            <Calendar db={db} />
+          </section>
+          {t.length > 0 && (
+            <section>
+              <h2 className="mb-3 font-semibold">Worth knowing</h2>
+              <TipList tips={t} db={db} />
+            </section>
+          )}
+          <section>
+            <h2 className="mb-3 font-semibold">New bests, last 30 days</h2>
+            <Bests db={db} />
+          </section>
+        </div>
         <section>
-          <h2 className="mb-3 font-semibold">When you trained</h2>
-          <Calendar db={db} />
-        </section>
-        <section>
-          <h2 className="mb-1 font-semibold">Sets per muscle, last 4 weeks</h2>
-          <p className="mb-3 text-sm text-mute">Roughly 10 or more a week per muscle is where growth usually happens. Anything near zero is a gap.</p>
-          <Balance db={db} />
+          <h2 className="mb-1 font-semibold">Sets per muscle, per week</h2>
+          <p className="mb-3 text-sm text-mute">
+            Average of the last 4 weeks. A set counts 1 for the muscles it mainly works and ½ for the ones that help (a pulldown: 1 for lats, ½ for upper back and biceps). Around 10 a
+            week is where growth usually happens. Tap a muscle to see its exercises.
+          </p>
+          <Muscles db={db} />
         </section>
       </div>
 
-      {t.length > 0 && (
-        <section className="mt-8">
-          <h2 className="mb-3 font-semibold">Worth knowing</h2>
-          <TipList tips={t} db={db} />
-        </section>
-      )}
-
       <section className="mt-8">
-        <h2 className="mb-3 font-semibold">Exercises</h2>
+        <h2 className="mb-1 font-semibold">Exercises</h2>
+        <p className="mb-3 text-sm text-mute">Trend = strength over the last 3 sessions vs the 3 before, every set counted, so more reps on the second set shows too. Tap one for its chart.</p>
         <ExerciseList db={db} />
       </section>
+    </div>
+  );
+}
+
+/** Last 4 weeks against the 4 before. */
+function Tiles({ db }: { db: DB }) {
+  const { now, before } = useMemo(() => windows(db, 28), [db]);
+  if (!logged(db).length) return null;
+  const tiles = [
+    { label: "Sessions", v: now.sessions, was: before.sessions },
+    { label: "Sets", v: now.sets, was: before.sets },
+    { label: "New bests", v: now.bests, was: before.bests },
+    { label: "Typical session", v: now.minutes, was: before.minutes, unit: "min" },
+  ];
+  return (
+    <div className="mt-6">
+      <h2 className="mb-2 text-sm text-mute">Last 4 weeks</h2>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {tiles.map((t) => (
+          <div key={t.label} className="min-w-0 rounded-2xl bg-mat px-4 py-3">
+            <div className="text-sm text-mute">{t.label}</div>
+            <div className="num text-4xl leading-tight">
+              {t.v ?? "–"}
+              {t.unit && t.v !== undefined && <span className="ml-1 font-sans text-base text-mute">{t.unit}</span>}
+            </div>
+            <div className="text-xs text-faint">{t.was !== undefined ? `${t.was}${t.unit ? ` ${t.unit}` : ""} the 4 weeks before` : "nothing the 4 weeks before"}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const half = (x: number) => {
+  const h = Math.round(x * 2) / 2;
+  if (!h) return x > 0 ? "<½" : "0";
+  return `${Math.floor(h) || ""}${h % 1 ? "½" : ""}`;
+};
+
+function Muscles({ db }: { db: DB }) {
+  const { rows, uncounted } = useMemo(() => muscleSets(db, 28), [db]);
+  const [open, setOpen] = useState<Muscle | null>(null);
+  // Legs only show up once there are leg sets.
+  const shown = MUSCLES.filter((m) => m.region !== "Legs" || rows[m.id].total > 0);
+  const max = Math.max(12, ...shown.map((m) => rows[m.id].perWeek)) * 1.08;
+  const pos = (v: number) => `${(v / max) * 100}%`;
+  return (
+    <div className="rounded-2xl bg-mat p-4">
+      {/* bar area starts after the label column: the 10-a-week marker lines up across rows */}
+      <div className="mb-1 grid grid-cols-[6.5rem_1fr_2.5rem] gap-3 text-xs text-faint">
+        <span />
+        <span className="relative h-4">
+          <span className="absolute -translate-x-1/2" style={{ left: pos(10) }}>
+            10/wk
+          </span>
+        </span>
+      </div>
+      {REGIONS.filter((r) => shown.some((m) => m.region === r)).map((r) => (
+        <div key={r} className="mb-2 last:mb-0">
+          <div className="text-xs font-semibold text-faint uppercase">{r}</div>
+          {shown
+            .filter((m) => m.region === r)
+            .map((m) => {
+              const row = rows[m.id];
+              const on = open === m.id;
+              return (
+                <div key={m.id}>
+                  <button
+                    onClick={() => setOpen(on ? null : m.id)}
+                    aria-expanded={on}
+                    className={cx("grid min-h-10 w-full grid-cols-[6.5rem_1fr_2.5rem] items-center gap-3 rounded-lg text-left active:bg-bench", on && "bg-bench")}
+                  >
+                    <span className="truncate pl-1 text-sm text-chalk">{m.label}</span>
+                    <span className="relative h-3">
+                      <span className="absolute inset-y-[-6px] w-px bg-rule" style={{ left: pos(10) }} />
+                      {row.perWeek > 0 && <span className="absolute inset-y-0 left-0 rounded-r-[4px] bg-chalk/75" style={{ width: pos(row.perWeek) }} />}
+                    </span>
+                    <span className={cx("num pr-1 text-right text-lg", row.perWeek ? "text-chalk" : "text-faint")}>{half(row.perWeek)}</span>
+                  </button>
+                  {on && (
+                    <div className="mt-1 mb-2 rounded-lg bg-floor/60 px-3 py-2 text-sm">
+                      {m.hint && <p className="mb-1 text-faint">{m.hint}</p>}
+                      {row.from.length ? (
+                        <ul className="space-y-1">
+                          {row.from.map((f) => (
+                            <li key={f.ex.id} className="flex items-baseline gap-2">
+                              <span className="min-w-0 flex-1 truncate">{f.ex.name}</span>
+                              <span className="shrink-0 text-mute">
+                                {f.sets} {f.sets === 1 ? "set" : "sets"}
+                                {f.share === 0.5 ? ` × ½ (helps)` : ""}
+                              </span>
+                            </li>
+                          ))}
+                          <li className="border-t border-rule/60 pt-1 text-mute">
+                            {half(row.total)} in 4 weeks, {half(row.perWeek)} a week
+                          </li>
+                        </ul>
+                      ) : (
+                        <p className="text-mute">Nothing in the last 4 weeks. Set the muscles an exercise works on its Edit page.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      ))}
+      {uncounted.length > 0 && <p className="mt-2 text-sm text-faint">Not counted (no muscles set): {uncounted.map((e) => e.name).join(", ")}.</p>}
+    </div>
+  );
+}
+
+function Bests({ db }: { db: DB }) {
+  const all = useMemo(() => recentBests(db, 30), [db]);
+  const [more, setMore] = useState(false);
+  if (!all.length) return <p className="rounded-2xl bg-mat p-4 text-sm text-mute">None in the last 30 days. A best is a set that hits its goal and beats what that set did before.</p>;
+  const shown = more ? all : all.slice(0, 6);
+  return (
+    <div>
+      <div className="divide-y divide-rule/60 rounded-2xl bg-mat">
+        {shown.map((b) => (
+          <button key={`${b.session.id}-${b.ex.id}-${b.i}`} onClick={() => go(`/ex/${b.ex.id}`)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-bench active:bg-bench">
+            <span className="text-green" aria-hidden>
+              ▲
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium">{b.ex.name}</span>
+              <span className="block text-sm text-mute">
+                Set {b.i + 1} · {agoLabel(b.session.date)}
+                {b.was && (
+                  <>
+                    {" "}
+                    · was {fmtW(b.was.w)}kg × {b.was.r}
+                  </>
+                )}
+              </span>
+            </span>
+            <span className="num shrink-0 text-xl">
+              {fmtW(b.set.w)}kg × {b.set.r}
+            </span>
+          </button>
+        ))}
+      </div>
+      {all.length > 6 && (
+        <button onClick={() => setMore(!more)} className={cx(pill, "mt-2 w-full")}>
+          {more ? "Show fewer" : `Show all ${all.length}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -148,26 +334,6 @@ function Calendar({ db }: { db: DB }) {
   );
 }
 
-function Balance({ db }: { db: DB }) {
-  const g = setsByGroup(db, 28);
-  // Legs only show up once there are leg sets.
-  const rows = (["back", "traps", "biceps", "chest", "shoulders", "triceps", "core", "legs"] as Group[]).filter((r) => r !== "legs" || g.legs > 0);
-  const max = Math.max(40, ...rows.map((r) => g[r]));
-  return (
-    <div className="space-y-2 rounded-2xl bg-mat p-4">
-      {rows.map((r) => (
-        <div key={r} className="grid grid-cols-[5.5rem_1fr] items-center gap-3" title={`${GROUP_LABEL[r]}: ${g[r]} sets in 4 weeks`}>
-          <span className="text-sm text-mute">{GROUP_LABEL[r]}</span>
-          <div className="flex items-center gap-2">
-            {g[r] > 0 && <div className="h-3 rounded-r-[4px] bg-chalk/75" style={{ width: `${(g[r] / max) * 85}%` }} />}
-            <span className={cx("num text-lg", g[r] ? "text-chalk" : "text-faint")}>{g[r] || "none"}</span>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 const TREND: Record<Trend, { label: string; icon: string; cls: string }> = {
   up: { label: "climbing", icon: "▲", cls: "text-green" },
   flat: { label: "steady", icon: "=", cls: "text-mute" },
@@ -196,24 +362,33 @@ function ExerciseList({ db }: { db: DB }) {
             </h3>
             <div className="divide-y divide-rule/60 rounded-2xl bg-mat">
               {rs.map(({ e, p }) => {
+                const real = p.filter((x) => !x.approx);
                 const tr = TREND[trend(p)];
+                const c = change(p);
                 const last = p[p.length - 1];
                 const stuck = stalledFor(p);
+                const lastBest = [...real].reverse().find((x) => x.bests.length);
                 return (
-                  <button key={e.id} onClick={() => go(`/ex/${e.id}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-bench">
+                  <button key={e.id} onClick={() => go(`/ex/${e.id}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-bench active:bg-bench">
                     <div className="min-w-0 flex-1">
                       <div className="font-medium">{e.name}</div>
+                      <div className="num text-lg leading-snug text-chalk">{fmtSets(last.entry.sets)}</div>
                       <div className="text-sm text-mute">
-                        {equipLabel(e)}, best{" "}
-                        <span className="num text-base text-chalk">
-                          {fmtW(last.top.w)}kg × {last.top.r}
-                        </span>{" "}
-                        {daysBetween(last.date) > 0 && !last.approx ? `· ${daysBetween(last.date)}d ago` : ""}
+                        {last.approx ? "old notes" : agoLabel(last.date)}
+                        {real.length > 1 && (
+                          <>
+                            {" · "}
+                            {!lastBest ? "no new best yet" : stuck === 0 ? <span className="text-green">new best last time</span> : `no new best in ${stuck}`}
+                          </>
+                        )}
                       </div>
                     </div>
-                    <Spark points={p} />
-                    <div className={cx("w-20 text-right text-sm", tr.cls)} title={stuck >= 3 ? `No new best in ${stuck} sessions` : undefined}>
-                      <span aria-hidden>{tr.icon}</span> {tr.label}
+                    <Spark points={real} />
+                    <div className={cx("w-[4.5rem] shrink-0 text-right text-sm leading-tight", tr.cls)}>
+                      <span className="block">
+                        <span aria-hidden>{tr.icon}</span> {tr.label}
+                      </span>
+                      {c !== undefined && <span className="num block text-lg">{`${c >= 0 ? "+" : "−"}${Math.abs(Math.round(c * 100))}%`}</span>}
                     </div>
                   </button>
                 );
@@ -226,21 +401,21 @@ function ExerciseList({ db }: { db: DB }) {
   );
 }
 
+/** Strength per session (average over the working sets), last 12 sessions. */
 function Spark({ points }: { points: Point[] }) {
   const p = points.slice(-12);
-  const W = 72;
-  const H = 26;
-  if (p.length < 2) return <span className="w-[72px]" />;
-  const ys = p.map((x) => x.e1rm);
+  const W = 64;
+  const H = 28;
+  if (p.length < 2) return <span className="w-16 shrink-0" />;
+  const ys = p.map((x) => x.score);
   const lo = Math.min(...ys);
   const hi = Math.max(...ys);
-  const y = (v: number) => (hi === lo ? H / 2 : H - 3 - ((v - lo) / (hi - lo)) * (H - 6));
-  const x = (i: number) => 3 + (i / (p.length - 1)) * (W - 6);
+  const y = (v: number) => (hi === lo ? H / 2 : H - 4 - ((v - lo) / (hi - lo)) * (H - 8));
+  const x = (i: number) => 4 + (i / (p.length - 1)) * (W - 8);
   return (
     <svg width={W} height={H} aria-hidden className="shrink-0">
-      <polyline points={p.map((v, i) => `${x(i)},${y(v.e1rm)}`).join(" ")} fill="none" stroke="var(--color-mute)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={x(p.length - 1)} cy={y(ys[ys.length - 1])} r={3.5} fill="var(--color-chalk)" stroke="var(--color-mat)" strokeWidth={2} />
+      <polyline points={p.map((v, i) => `${x(i)},${y(v.score)}`).join(" ")} fill="none" stroke="var(--color-mute)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(p.length - 1)} cy={y(ys[ys.length - 1])} r={4} fill={p[p.length - 1].bests.length ? "var(--color-green)" : "var(--color-chalk)"} stroke="var(--color-mat)" strokeWidth={2} />
     </svg>
   );
 }
-

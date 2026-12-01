@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { DB, Exercise, Group, Kind } from "../../../shared/types.ts";
-import { equipLabel, fmtSets, fmtW, GROUP_LABEL, history, isFree, isStack, KINDS, programsWith, slug } from "../../../shared/logic.ts";
+import type { DB, Exercise, Kind, Muscle, Work } from "../../../shared/types.ts";
+import { equipLabel, fmtSets, fmtW, history, isFree, isStack, KINDS, MUSCLES, programsWith, RACK_LABEL, REGIONS, slug, workLabel } from "../../../shared/logic.ts";
 import { COLOR_VAR, cx, go, useSaveExercise } from "../lib.ts";
 import { AimPicker, Field, input, pill, Sheet, Toggle } from "./ui.tsx";
-
-const GROUPS: Group[] = ["chest", "back", "shoulders", "biceps", "triceps", "traps", "core", "legs", "other"];
 
 /** The exercise database: every exercise, grouped by equipment, tap to edit. */
 export function ExercisesPage({ db }: { db: DB }) {
@@ -149,33 +147,74 @@ export function ExerciseForm({ value: e, onChange }: { value: Exercise; onChange
         value={e.side === "each"}
         onChange={(v) => set({ side: v ? "each" : undefined })}
       />
-      <Field label={isStack(e) ? "Stack step, kg (the − + buttons and “+weight”)" : "Usual jump, kg (what “+weight” adds)"}>
-        <div className="grid grid-cols-5 gap-1.5">
-          {(isStack(e) ? [2.5, 5, 6, 7, 10] : [0.5, 1, 1.25, 2.5, 5]).map((v) => (
-            <button key={v} onClick={() => set({ inc: v })} aria-pressed={v === e.inc} className={cx("num h-12 min-w-0 rounded-xl text-xl", v === e.inc ? "bg-chalk text-floor" : "bg-bench active:bg-rule")}>
-              {fmtW(v)}
-            </button>
-          ))}
-        </div>
-      </Field>
+      {e.kind === "dumbbell" ? (
+        <p className="rounded-xl bg-floor/60 px-3.5 py-3 text-sm text-mute">
+          The − + buttons and “+weight” go to the next dumbbell on the rack: {RACK_LABEL}. Tap the number to type anything else.
+        </p>
+      ) : (
+        <Field label={isStack(e) ? "Stack step, kg (the − + buttons and “+weight”)" : "Usual jump, kg (what “+weight” adds)"}>
+          <div className="grid grid-cols-5 gap-1.5">
+            {(isStack(e) ? [2.5, 5, 6, 7, 10] : [0.5, 1, 1.25, 2.5, 5]).map((v) => (
+              <button key={v} onClick={() => set({ inc: v })} aria-pressed={v === e.inc} className={cx("num h-12 min-w-0 rounded-xl text-xl", v === e.inc ? "bg-chalk text-floor" : "bg-bench active:bg-rule")}>
+                {fmtW(v)}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
       {e.kind !== "bodyweight" && <MaxField e={e} onChange={(max) => set({ max })} />}
       <div>
         <div className="mb-1.5 text-sm text-mute">Usual rep goal for a new set</div>
         <AimPicker value={e.aim} onChange={(aim) => set({ aim })} />
       </div>
-      <div>
-        <div className="mb-1.5 text-sm text-mute">Muscle</div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {GROUPS.map((g) => (
-            <button key={g} onClick={() => set({ group: g })} aria-pressed={g === e.group} className={cx("h-11 rounded-xl text-[15px] font-medium", g === e.group ? "bg-chalk text-floor" : "bg-bench active:bg-rule")}>
-              {GROUP_LABEL[g]}
-            </button>
-          ))}
-        </div>
-      </div>
+      <MusclePicker value={e.muscles ?? {}} onChange={(muscles) => set({ muscles })} />
       <Field label="Note that stays (shown every time)">
         <textarea rows={3} className={cx(input, "h-auto py-3")} value={e.note ?? ""} placeholder="Seat on 4, keep elbows down…" onChange={(x) => set({ note: x.target.value || undefined })} />
       </Field>
+    </div>
+  );
+}
+
+/** Muscles worked: tap once for a main target (a set counts 1), again for a helper (½), again to clear. */
+function MusclePicker({ value, onChange }: { value: Work; onChange: (w: Work) => void }) {
+  const cycle = (m: Muscle) => {
+    const next = { ...value };
+    if (!next[m]) next[m] = 1;
+    else if (next[m] === 1) next[m] = 0.5;
+    else delete next[m];
+    onChange(next);
+  };
+  return (
+    <div>
+      <div className="mb-1 text-sm text-mute">Muscles worked</div>
+      <p className="mb-2 text-sm text-faint">Tap once for a main muscle (each set counts as 1 in the stats), twice for one that helps (counts ½), a third time to clear.</p>
+      <div className="space-y-2.5">
+        {REGIONS.map((r) => (
+          <div key={r}>
+            <div className="mb-1 text-xs font-semibold text-faint uppercase">{r}</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {MUSCLES.filter((m) => m.region === r).map((m) => {
+                const v = value[m.id];
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => cycle(m.id)}
+                    aria-label={`${m.label}: ${v === 1 ? "main" : v === 0.5 ? "helps" : "not worked"}`}
+                    className={cx(
+                      "flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl px-1 py-1 text-[15px] leading-tight font-medium",
+                      v === 1 ? "bg-chalk text-floor" : v === 0.5 ? "bg-bench text-chalk ring-2 ring-chalk/70 ring-inset" : "bg-bench text-mute active:bg-rule",
+                    )}
+                  >
+                    {m.label}
+                    {v && <span className={cx("text-xs font-normal", v === 1 ? "text-floor/70" : "text-mute")}>{v === 1 ? "main" : "helps ½"}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-sm text-mute">{workLabel(value)}</p>
     </div>
   );
 }
@@ -217,7 +256,7 @@ const defaultInc = (k: Kind, e: Exercise) => {
 
 export function NewExercise({ initial, action, onCancel, onCreate }: { initial: string; action: string; onCancel: () => void; onCreate: (e: Exercise) => void }) {
   const saveExercise = useSaveExercise();
-  const [e, setE] = useState<Exercise>({ id: "", name: initial, kind: "stack", group: "back", inc: 6, aim: 10 });
+  const [e, setE] = useState<Exercise>({ id: "", name: initial, kind: "stack", muscles: {}, inc: 6, aim: 10 });
   return (
     <div className="space-y-5">
       <ExerciseForm value={e} onChange={setE} />
@@ -328,7 +367,7 @@ export function ExercisePicker({
         <OneOff
           onCancel={() => setMode("list")}
           onCreate={(name) => {
-            const full: Exercise = { id: slug(name), name, group: "other", kind: "stack", inc: 5, aim: 10, oneoff: true };
+            const full: Exercise = { id: slug(name), name, muscles: {}, kind: "stack", inc: 5, aim: 10, oneoff: true };
             void saveExercise(full);
             pick(full);
           }}

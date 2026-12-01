@@ -11,6 +11,7 @@ import {
   isLight,
   lastLight,
   lastNormal,
+  history,
   lightLabel,
   markStarted,
   newEntry,
@@ -33,6 +34,7 @@ import {
 } from "../../../shared/logic.ts";
 import { clock, cx, markStyle, useNow, useSync } from "../lib.ts";
 import { ExercisePicker, ExerciseSheet } from "./Exercises.tsx";
+import { ProgressChart, SessionRows } from "./Chart.tsx";
 import { AimPicker, Choice, input, Kg, MaxTag, pill, pillSm, Sheet, WeightStepper } from "./ui.tsx";
 
 type Group = "done" | "next" | "off";
@@ -164,6 +166,8 @@ function ExerciseCard(props: {
   const prev = useMemo(() => lastNormal(db, ex.id, session), [db, ex.id, session.id, session.date]);
   const light = useMemo(() => lastLight(db, ex.id, session), [db, ex.id, session.id, session.date]);
   const left = useMemo(() => noteFromLast(db, ex.id, session), [db, ex.id, session.id, session.date]);
+  const times = useMemo(() => history(db, ex.id, session.id).length, [db, ex.id, session.id]);
+  const [showHistory, setShowHistory] = useState(false);
   const planned = Math.max(plan.length, 1);
   const finished = entry.sets.length >= planned;
   // What each set position has done before: a planned target above it is an attempt at a best.
@@ -233,7 +237,16 @@ function ExerciseCard(props: {
               )}
             </div>
           )}
-          <LastTime prev={prev} light={light} inLight={isLight(session)} ex={ex} />
+          <LastTime prev={prev} light={light} inLight={isLight(session)} ex={ex} times={times} onOpen={() => setShowHistory(true)} />
+          <Sheet open={showHistory} onClose={() => setShowHistory(false)} title={ex.name}>
+            <div className="space-y-5">
+              <ProgressChart db={db} ex={ex} compact />
+              <div>
+                <h3 className="mb-2 font-semibold">Every time</h3>
+                <SessionRows db={db} ex={ex} />
+              </div>
+            </div>
+          </Sheet>
           <Sets ex={ex} entry={entry} bests={bests} prs={prs.map((p) => p.i)} onChange={onChange} />
           {entry.sets.length > 0 && (isLight(session) ? <LightNext entry={entry} onChange={onChange} /> : <NextTime ex={ex} entry={entry} onChange={onChange} />)}
 
@@ -312,7 +325,12 @@ function Progress({ done, planned, skip }: { done: number; planned: number; skip
 type Item = { session: Session; entry: Entry };
 
 /** The last normal session (what today's targets come from), plus a newer light one as info. */
-function LastTime({ prev, light, inLight, ex }: { prev?: Item; light?: Item; inLight: boolean; ex: Exercise }) {
+function LastTime({ prev, light, inLight, ex, times, onOpen }: { prev?: Item; light?: Item; inLight: boolean; ex: Exercise; times: number; onOpen: () => void }) {
+  const all = times > 0 && (
+    <span className="mt-2.5 flex h-10 items-center justify-center rounded-lg bg-bench text-sm font-medium text-chalk">
+      {times > 1 ? `All ${times} sessions and the chart ›` : "History and chart ›"}
+    </span>
+  );
   const lightRow = light && (
     <div className={cx(prev && "mt-2 border-t border-rule/60 pt-2")}>
       <div className="text-sm text-mute">
@@ -323,13 +341,14 @@ function LastTime({ prev, light, inLight, ex }: { prev?: Item; light?: Item; inL
   );
   if (!prev)
     return (
-      <div className="rounded-xl bg-floor/60 px-3.5 py-3">
+      <Box onOpen={times ? onOpen : undefined}>
         {!light && <p className="text-sm text-mute">First time logging this. Pick a weight you could do about {ex.aim} times; the app takes it from there.</p>}
         {lightRow}
-      </div>
+        {all}
+      </Box>
     );
   return (
-    <div className="rounded-xl bg-floor/60 px-3.5 py-3">
+    <Box onOpen={onOpen}>
       <div className="text-sm text-mute">
         {light || inLight ? "Last normal session" : "Last time"}, {prev.session.approx ? "from old notes" : agoLabel(prev.session.date)}
         <Order session={prev.session} exId={ex.id} />
@@ -337,7 +356,18 @@ function LastTime({ prev, light, inLight, ex }: { prev?: Item; light?: Item; inL
       <div className="num mt-0.5 text-xl leading-snug">{fmtSets(prev.entry.sets)}</div>
       {prev.session.approx && <p className="mt-1 text-sm text-faint">Old notes can be off. Fix the weight if it looks wrong.</p>}
       {lightRow}
-    </div>
+      {all}
+    </Box>
+  );
+}
+
+/** The last-time box: tap it for every past session of this exercise. */
+function Box({ onOpen, children }: { onOpen?: () => void; children: React.ReactNode }) {
+  if (!onOpen) return <div className="rounded-xl bg-floor/60 px-3.5 py-3">{children}</div>;
+  return (
+    <button onClick={onOpen} className="block w-full rounded-xl bg-floor/60 px-3.5 py-3 text-left active:bg-bench hover:bg-bench/60">
+      {children}
+    </button>
   );
 }
 

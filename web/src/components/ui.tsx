@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Exercise, Light } from "../../../shared/types.ts";
-import { AIMS, atMax, capW, fmtW, isStack, stepOf, weightMeaning } from "../../../shared/logic.ts";
+import { AIMS, atMax, capW, fmtW, isStack, stepDown, stepUp, weightMeaning } from "../../../shared/logic.ts";
 import { cx } from "../lib.ts";
 
 /** Bottom sheet on phones, centered dialog on wider screens. */
@@ -47,18 +47,19 @@ export const Kg = ({ w, className }: { w: number; className?: string }) => (
 
 /**
  * − weight + with the number itself tappable to type any value.
- * Plates and free weights step by 0.5 and get jump buttons for a new pair of dumbbells or a plate.
+ * Dumbbells step through the rack (one tap = the next pair). Plates and barbells step by 0.5 with jump buttons for a plate.
  */
 export function WeightStepper({ value, ex, onChange }: { value: number; ex: Exercise; onChange: (w: number) => void }) {
-  const step = stepOf(ex);
   const [typing, setTyping] = useState(false);
   const set = (w: number) => onChange(capW(ex, Math.max(0, +w.toFixed(2))));
+  const up = stepUp(ex, value);
+  const down = stepDown(ex, value);
   const top = atMax(ex, value);
   const btn = "grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-rule text-3xl leading-none text-chalk active:bg-mute/50";
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-center gap-3">
-        <button className={btn} onClick={() => set(value - step)} aria-label={`Minus ${fmtW(step)} kg`}>
+        <button className={cx(btn, "disabled:opacity-30")} disabled={down >= value} onClick={() => set(down)} aria-label={`Down to ${fmtW(down)} kg`}>
           −
         </button>
         {typing ? (
@@ -81,11 +82,11 @@ export function WeightStepper({ value, ex, onChange }: { value: number; ex: Exer
             <Kg w={value} />
           </button>
         )}
-        <button className={cx(btn, "disabled:opacity-30")} disabled={top} onClick={() => set(value + step)} aria-label={`Plus ${fmtW(step)} kg`}>
+        <button className={cx(btn, "disabled:opacity-30")} disabled={up <= value} onClick={() => set(up)} aria-label={`Up to ${fmtW(up)} kg`}>
           +
         </button>
       </div>
-      {!isStack(ex) && (
+      {!isStack(ex) && ex.kind !== "dumbbell" && (
         <div className="flex justify-center gap-2">
           {[-5, -2.5, 2.5, 5].map((d) => (
             <button key={d} disabled={d > 0 && top} onClick={() => set(value + d)} className="num h-10 min-w-14 rounded-lg bg-floor/70 px-2 text-lg text-mute active:bg-rule disabled:opacity-30" aria-label={`${d > 0 ? "Plus" : "Minus"} ${Math.abs(d)} kg`}>

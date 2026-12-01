@@ -1,17 +1,42 @@
-import type { Color, DB, Entry, Exercise, Group, Kind, Light, Mode, Program, Session, SetLog, Target } from "./types.ts";
+import type { Color, DB, Entry, Exercise, Kind, Light, Mode, Muscle, Program, Session, SetLog, Target, Work } from "./types.ts";
 import { LIBRARY, STARTER_PROGRAMS } from "./library.ts";
 
-export const GROUP_LABEL: Record<Group, string> = {
-  back: "Back",
-  traps: "Traps",
-  biceps: "Biceps",
-  chest: "Chest",
-  shoulders: "Shoulders",
-  triceps: "Triceps",
-  core: "Core",
-  legs: "Legs",
-  other: "Other",
-};
+// ---------- muscles ----------
+
+export type Region = "Chest" | "Shoulders" | "Back" | "Arms" | "Core" | "Legs";
+export const MUSCLES: { id: Muscle; label: string; region: Region; hint?: string }[] = [
+  { id: "chest", label: "Chest", region: "Chest" },
+  { id: "front-delts", label: "Front delts", region: "Shoulders", hint: "front of the shoulder, pressing" },
+  { id: "side-delts", label: "Side delts", region: "Shoulders", hint: "width, lateral raises" },
+  { id: "rear-delts", label: "Rear delts", region: "Shoulders", hint: "back of the shoulder, rows and reverse flies" },
+  { id: "lats", label: "Lats", region: "Back", hint: "pulldowns, rows to the hip" },
+  { id: "upper-back", label: "Upper back", region: "Back", hint: "rhomboids and mid traps, rows" },
+  { id: "traps", label: "Traps", region: "Back", hint: "upper traps, shrugs" },
+  { id: "lower-back", label: "Lower back", region: "Back" },
+  { id: "biceps", label: "Biceps", region: "Arms" },
+  { id: "forearms", label: "Forearms", region: "Arms", hint: "hammer curls, grip" },
+  { id: "triceps", label: "Triceps", region: "Arms" },
+  { id: "abs", label: "Abs", region: "Core", hint: "crunches" },
+  { id: "obliques", label: "Obliques", region: "Core", hint: "rotation, side bends" },
+  { id: "quads", label: "Quads", region: "Legs" },
+  { id: "hamstrings", label: "Hamstrings", region: "Legs" },
+  { id: "glutes", label: "Glutes", region: "Legs" },
+  { id: "calves", label: "Calves", region: "Legs" },
+];
+export const MUSCLE_LABEL = Object.fromEntries(MUSCLES.map((m) => [m.id, m.label])) as Record<Muscle, string>;
+export const REGIONS: Region[] = ["Chest", "Shoulders", "Back", "Arms", "Core", "Legs"];
+/** Main targets first, then the ones that help. */
+export const workList = (w: Work) =>
+  (Object.entries(w) as [Muscle, 1 | 0.5][]).sort((a, b) => b[1] - a[1] || MUSCLES.findIndex((m) => m.id === a[0]) - MUSCLES.findIndex((m) => m.id === b[0]));
+/** "Lats; helps upper back, biceps". */
+export function workLabel(w: Work): string {
+  const main = workList(w).filter(([, v]) => v === 1).map(([m]) => MUSCLE_LABEL[m]);
+  const helps = workList(w).filter(([, v]) => v === 0.5).map(([m]) => MUSCLE_LABEL[m].toLowerCase());
+  return [main.join(", "), helps.length && `helps ${helps.join(", ")}`].filter(Boolean).join("; ") || "No muscles set";
+}
+/** Pull = back and biceps work, push = chest, front/side delts and triceps. */
+const PULL: Muscle[] = ["lats", "upper-back", "traps", "rear-delts", "biceps"];
+const PUSH: Muscle[] = ["chest", "front-delts", "side-delts", "triceps"];
 
 export const LIGHT_DEFAULT: Light = { w: 80, r: 100 };
 /** A break this long suggests a light session. */
@@ -40,11 +65,15 @@ export const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n
 
 // ---------- equipment ----------
 
+/** The dumbbell rack: 1-10 kg in 1 kg steps, then 12.5-30 in 2.5 kg steps. Dumbbell weights move along it. */
+export const DUMBBELLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30];
+export const RACK_LABEL = "1–10 kg by 1, then 12.5–30 kg by 2.5";
+
 export const KINDS: { value: Kind; label: string; hint: string }[] = [
   { value: "stack", label: "Machine, pin stack", hint: "Moves by its stack step" },
   { value: "plates", label: "Machine, plates", hint: "0.5 kg steps, ±2.5 and ±5 jumps" },
   { value: "cable", label: "Cable", hint: "Moves by its stack step" },
-  { value: "dumbbell", label: "Dumbbells", hint: "Weight per dumbbell" },
+  { value: "dumbbell", label: "Dumbbells", hint: `Weight per dumbbell, steps through the rack: ${RACK_LABEL}` },
   { value: "barbell", label: "Barbell", hint: "Total weight on the bar" },
   { value: "bodyweight", label: "Bodyweight", hint: "Added weight, 0 for none" },
 ];
@@ -54,6 +83,33 @@ export const isFree = (ex: Exercise) => ex.kind === "dumbbell" || ex.kind === "b
 /** Pin stacks and cables move by the stack step; plates and free weights by 0.5, with jump buttons for big changes. */
 export const isStack = (ex: Exercise) => ex.kind === "stack" || ex.kind === "cable";
 export const stepOf = (ex: Exercise) => (isStack(ex) ? ex.inc || 1 : 0.5);
+const onRack = (ex: Exercise) => ex.kind === "dumbbell";
+/** One stepper tap heavier: the next dumbbell on the rack, the next pin, or +0.5. Stays put at the top. */
+export function stepUp(ex: Exercise, w: number): number {
+  const next = onRack(ex) ? (DUMBBELLS.find((d) => d > w + 1e-9) ?? w) : +(w + stepOf(ex)).toFixed(2);
+  return Math.max(w, capW(ex, next));
+}
+/** One stepper tap lighter. */
+export function stepDown(ex: Exercise, w: number): number {
+  if (onRack(ex)) return [...DUMBBELLS].reverse().find((d) => d < w - 1e-9) ?? w;
+  return Math.max(0, +(w - stepOf(ex)).toFixed(2));
+}
+/** What "+weight" next time means: the next dumbbell, or the exercise's usual jump. */
+export const heavier = (ex: Exercise, w: number) => (onRack(ex) ? stepUp(ex, w) : capW(ex, +(w + ex.inc).toFixed(2)));
+/** A real weight near w that is lighter than (or equal to) from: the nearest dumbbell, or from minus whole jumps. */
+export function lighterNear(ex: Exercise, from: number, w: number): number {
+  if (from <= 0) return 0;
+  if (onRack(ex)) {
+    const ok = DUMBBELLS.filter((d) => d <= from + 1e-9);
+    if (!ok.length) return from;
+    // Ties go to the lighter one: it's a light day.
+    return ok.reduce((best, d) => (Math.abs(d - w) < Math.abs(best - w) - 1e-9 || (Math.abs(Math.abs(d - w) - Math.abs(best - w)) < 1e-9 && d < best) ? d : best));
+  }
+  // Take off whole plates or pins, so the result is something the machine can actually be set to.
+  const step = ex.kind === "bodyweight" ? 0.5 : ex.inc || 0.5;
+  const out = +(from - Math.round((from - w) / step) * step).toFixed(2);
+  return out > 0 ? out : Math.min(from, step);
+}
 /** The machine's top weight, if set: nothing goes past it. */
 export const capW = (ex: Exercise, w: number) => (ex.max ? Math.min(ex.max, w) : w);
 export const atMax = (ex: Exercise, w: number) => !!ex.max && w >= ex.max;
@@ -178,24 +234,24 @@ export function nextOptions(entry: Entry, ex: Exercise): NextOption[] {
   const out: NextOption[] = [{ key: "same", label: "Same", ts: base }];
   if (!base.length) return out;
   // Capped at the machine's max: weight options vanish there and reps take over.
-  const up = (w: number) => capW(ex, +(w + ex.inc).toFixed(2));
+  const up = (w: number) => heavier(ex, w);
   const first = base[0];
   const rest = base.slice(1);
   const restName = rest.length > 1 ? `Sets 2–${base.length}` : "Set 2";
-  const canUp1 = ex.inc > 0 && up(first.w) > first.w;
+  const canUp1 = up(first.w) > first.w;
   if (canUp1) out.push({ key: "w1", label: rest.length ? `Set 1 → ${fmtW(up(first.w))}kg` : `→ ${fmtW(up(first.w))}kg`, ts: [{ ...first, w: up(first.w) }, ...rest] });
   if (!rest.length || !canUp1) out.push({ key: "r1", label: rest.length ? `Set 1 → ${nextAim(first.r)} reps` : `→ ${nextAim(first.r)} reps`, ts: [{ ...first, r: nextAim(first.r) }, ...rest] });
   if (!rest.length) return out;
   const sameAim = rest.every((t) => t.r === rest[0].r);
   out.push({ key: "r2", label: `${restName} → ${sameAim ? `${nextAim(rest[0].r)} reps` : "more reps"}`, ts: [first, ...rest.map((t) => ({ ...t, r: nextAim(t.r) }))] });
   // Heavier on set 2 starts over at set 1's rep goal (15kg × 10, 12.5kg × 15 → 15kg × 10 on both).
-  const heavier = rest.map((t) => {
+  const bumped = rest.map((t) => {
     const w = Math.max(t.w, Math.min(first.w, up(t.w)));
     return w > t.w ? { w, r: first.r } : t;
   });
-  if (ex.inc > 0 && heavier.some((t, i) => t.w !== rest[i].w)) {
-    const sameW = heavier.every((t) => t.w === heavier[0].w);
-    out.push({ key: "w2", label: `${restName} → ${sameW ? `${fmtW(heavier[0].w)}kg × ${heavier[0].r}` : "heavier"}`, ts: [first, ...heavier] });
+  if (bumped.some((t, i) => t.w !== rest[i].w)) {
+    const sameW = bumped.every((t) => t.w === bumped[0].w);
+    out.push({ key: "w2", label: `${restName} → ${sameW ? `${fmtW(bumped[0].w)}kg × ${bumped[0].r}` : "heavier"}`, ts: [first, ...bumped] });
   }
   return out;
 }
@@ -232,7 +288,7 @@ export function noteFromLast(db: DB, exId: string, session: Session): HistoryIte
 export function applyMode(ts: Target[], s: Pick<Session, "mode" | "light">, ex: Exercise): Target[] {
   if (!isLight(s)) return ts;
   const l = s.light ?? LIGHT_DEFAULT;
-  return ts.map((t) => ({ w: l.w === 100 ? t.w : roundTo((t.w * l.w) / 100, stepOf(ex)), r: Math.max(1, Math.round((t.r * l.r) / 100)) }));
+  return ts.map((t) => ({ w: l.w === 100 ? t.w : lighterNear(ex, t.w, (t.w * l.w) / 100), r: Math.max(1, Math.round((t.r * l.r) / 100)) }));
 }
 
 /** The program least recently trained (never trained first). */
@@ -299,8 +355,26 @@ export function migrate(raw: any): DB {
   for (const s of db.sessions as any[]) {
     if (s.mode === "comeback" || s.mode === "deload") Object.assign(s, { mode: "light", light: { w: s.mode === "deload" ? 60 : 90, r: 100 } });
   }
+  // One muscle group per exercise became main and helping muscles.
+  for (const e of db.exercises as (Exercise & { group?: string })[]) {
+    if (e.muscles) continue;
+    e.muscles = structuredClone(LIBRARY.find((l) => l.id === e.id)?.muscles ?? FROM_GROUP[e.group ?? "other"] ?? {});
+    delete e.group;
+  }
   return db;
 }
+
+const FROM_GROUP: Record<string, Work> = {
+  back: { lats: 1, "upper-back": 1, biceps: 0.5 },
+  traps: { traps: 1 },
+  biceps: { biceps: 1 },
+  chest: { chest: 1, "front-delts": 0.5, triceps: 0.5 },
+  shoulders: { "front-delts": 1, "side-delts": 0.5 },
+  triceps: { triceps: 1 },
+  core: { abs: 1 },
+  legs: { quads: 1, glutes: 1, hamstrings: 0.5 },
+  other: {},
+};
 
 function migrateV1(raw: any): DB {
   const toT = (ts?: any[]) => ts?.map((t) => ("r" in t ? t : { w: t.w, r: t.hi }));
@@ -362,62 +436,207 @@ export function orderShift(session: Session, exId: string): { done: number; plan
   return { done: done + 1, planned: planned + 1 };
 }
 
-export interface Point {
-  date: string;
-  top: SetLog;
-  e1rm: number;
-  mode: Mode;
-  approx?: boolean;
+export interface BestSet {
+  i: number; // set position
+  set: SetLog;
+  was?: SetLog; // the bar it beat
 }
 
-/** Normal sessions only: light ones would read as drops. */
+/** One normal session with this exercise, worked out for charts and trends. */
+export interface Point {
+  session: Session;
+  entry: Entry;
+  date: string;
+  approx?: boolean;
+  /** Sets that were a new best for their position, same rule as prsIn. */
+  bests: BestSet[];
+  /** Average strength of the working sets (see strength()). */
+  score: number;
+  /** kg × reps, all sets. */
+  volume: number;
+}
+
+/**
+ * One number per set that folds weight and reps together: the estimated one-rep max (Epley).
+ * 25kg × 18 and 27.5kg × 15 land close, so a rep gain and a weight gain both show as progress.
+ * Bodyweight with nothing added: just the reps.
+ */
+export const strength = (s: { w: number; r: number }) => (s.w > 0 ? e1rm(s as SetLog) : s.r);
+
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+
+/**
+ * Every normal session with this exercise, oldest first. Light ones would read as drops.
+ * Bests are found in one pass, set position by set position, the same way prsIn does it live.
+ */
 export function series(db: DB, exId: string): Point[] {
-  return history(db, exId)
+  const ex = db.exercises.find((e) => e.id === exId);
+  const items = history(db, exId)
     .filter(({ session }) => !isLight(session))
-    .map(({ session, entry }) => {
-      const top = topSet(entry.sets)!;
-      return { date: session.date, top, e1rm: Math.max(...entry.sets.map(e1rm)), mode: session.mode, approx: session.approx };
-    })
     .reverse();
+  // The usual number of sets: a one-off extra finisher shouldn't drag the average down.
+  const counts = items.filter((h) => !h.session.approx).map((h) => h.entry.sets.length);
+  const usual = counts.length ? [...counts].sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length || b - a)[0] : 2;
+  const hit: (SetLog | undefined)[] = [];
+  const any: (SetLog | undefined)[] = [];
+  return items.map(({ session, entry }) => {
+    const bests: BestSet[] = [];
+    if (!session.approx && ex) {
+      entry.sets.forEach((set, i) => {
+        const goal = set.r >= targetAt(entry, ex, i).r;
+        const bar = hit[i] ?? any[i];
+        if (goal && beats(set, bar)) bests.push({ i, set, was: bar });
+      });
+      entry.sets.forEach((set, i) => {
+        if (set.r >= targetAt(entry, ex, i).r) hit[i] = topSet([hit[i], set].filter((x): x is SetLog => !!x));
+        any[i] = topSet([any[i], set].filter((x): x is SetLog => !!x));
+      });
+    }
+    return {
+      session,
+      entry,
+      date: session.date,
+      approx: session.approx,
+      bests,
+      score: mean(entry.sets.slice(0, Math.max(1, usual)).map(strength)),
+      volume: entry.sets.reduce((a, s) => a + s.w * s.r, 0),
+    };
+  });
 }
 
 export type Trend = "up" | "flat" | "down" | "new";
+const real = (points: Point[]) => points.filter((x) => !x.approx);
 
-/** Compares the best of the last 3 normal sessions with the 3 before. */
+/** Strength change, last 3 sessions against the 3 before (as a fraction: 0.05 = 5% up). Undefined until 4 sessions. */
+export function change(points: Point[]): number | undefined {
+  const p = real(points);
+  if (p.length < 4) return undefined;
+  const recent = mean(p.slice(-3).map((x) => x.score));
+  const before = mean(p.slice(-6, -3).map((x) => x.score));
+  return before ? recent / before - 1 : undefined;
+}
+
 export function trend(points: Point[]): Trend {
-  const p = points.filter((x) => x.mode === "normal" && !x.approx);
-  if (p.length < 4) return "new";
-  const best = (xs: Point[]) => Math.max(...xs.map((x) => x.e1rm));
-  const recent = best(p.slice(-3));
-  const prev = best(p.slice(-6, -3));
-  if (recent > prev * 1.02) return "up";
-  if (recent < prev * 0.95) return "down";
+  const c = change(points);
+  if (c === undefined) return "new";
+  if (c > 0.02) return "up";
+  if (c < -0.03) return "down";
   return "flat";
 }
 
-/** Sessions that haven't beaten the best before them. */
+/** Logged sessions since the last one with a new best. The very first session has nothing to beat. */
 export function stalledFor(points: Point[]): number {
-  const p = points.filter((x) => x.mode === "normal" && !x.approx);
+  const p = real(points);
   let n = 0;
   for (let i = p.length - 1; i > 0; i--) {
-    const before = Math.max(...p.slice(0, i).map((x) => x.e1rm));
-    if (p[i].e1rm > before) break;
+    if (p[i].bests.length) break;
     n++;
   }
   return n;
 }
 
-export function setsByGroup(db: DB, days = 28): Record<Group, number> {
-  const out = Object.fromEntries(Object.keys(GROUP_LABEL).map((g) => [g, 0])) as Record<Group, number>;
+/** Strength from the first logged session to the latest (fraction). */
+export function sinceStart(points: Point[]): number | undefined {
+  const p = real(points);
+  if (p.length < 2 || !p[0].score) return undefined;
+  return p[p.length - 1].score / p[0].score - 1;
+}
+
+/** The best each set position has done (goal hit; failed attempts only if the goal was never hit there). */
+export function bestSets(db: DB, exId: string): SetLog[] {
+  const ex = db.exercises.find((e) => e.id === exId);
+  if (!ex) return [];
+  const p = real(series(db, exId));
+  const n = Math.max(0, ...p.map((x) => x.entry.sets.length));
+  return Array.from({ length: n }, (_, i) => {
+    const sets = p.flatMap((x) => (x.entry.sets[i] ? [{ s: x.entry.sets[i], hit: x.entry.sets[i].r >= targetAt(x.entry, ex, i).r }] : []));
+    return topSet(sets.filter((x) => x.hit).map((x) => x.s)) ?? topSet(sets.map((x) => x.s))!;
+  }).filter(Boolean);
+}
+
+export interface BestEvent extends BestSet {
+  ex: Exercise;
+  session: Session;
+}
+
+/** New bests across all exercises in the last `days`, newest first. */
+export function recentBests(db: DB, days = 30): BestEvent[] {
+  return db.exercises
+    .filter((e) => !e.oneoff)
+    .flatMap((ex) => series(db, ex.id).flatMap((p) => (daysBetween(p.date) <= days ? p.bests.map((b) => ({ ...b, ex, session: p.session })) : [])))
+    .sort((a, b) => b.session.date.localeCompare(a.session.date) || a.i - b.i);
+}
+
+// ---------- muscles worked ----------
+
+export interface MuscleRow {
+  m: Muscle;
+  /** Counted sets: a main target counts 1 per set, a helper ½. */
+  total: number;
+  perWeek: number;
+  from: { ex: Exercise; sets: number; share: 1 | 0.5 }[];
+}
+
+/**
+ * Sets per muscle over the last `days`, normal logged sessions only. A set counts fully for each main muscle
+ * and half for each helping one (a pulldown: 1 for lats, ½ for upper back and biceps).
+ */
+export function muscleSets(db: DB, days = 28): { weeks: number; rows: Record<Muscle, MuscleRow>; uncounted: Exercise[] } {
+  const rows = Object.fromEntries(MUSCLES.map(({ id }) => [id, { m: id, total: 0, perWeek: 0, from: [] }])) as unknown as Record<Muscle, MuscleRow>;
   const m = exMap(db);
+  const sets = new Map<string, number>();
   for (const s of baseline(db)) {
-    if (daysBetween(s.date) > days) continue;
-    for (const e of s.entries) {
-      const ex = m.get(e.ex);
-      if (ex) out[ex.group] += e.sets.length;
+    if (daysBetween(s.date) >= days) continue;
+    for (const e of s.entries) if (e.sets.length) sets.set(e.ex, (sets.get(e.ex) ?? 0) + e.sets.length);
+  }
+  // Fewer weeks of history than the window: average over what there is.
+  const first = logged(db).at(-1);
+  const weeks = Math.max(1, Math.min(days, first ? daysBetween(first.date) + 1 : days) / 7);
+  const uncounted: Exercise[] = [];
+  for (const [id, n] of sets) {
+    const ex = m.get(id);
+    if (!ex) continue;
+    const work = workList(ex.muscles ?? {});
+    if (!work.length) uncounted.push(ex);
+    for (const [muscle, share] of work) {
+      rows[muscle].total += n * share;
+      rows[muscle].from.push({ ex, sets: n, share });
     }
   }
-  return out;
+  for (const r of Object.values(rows)) {
+    r.perWeek = r.total / weeks;
+    r.from.sort((a, b) => b.share - a.share || b.sets * b.share - a.sets * a.share);
+  }
+  return { weeks, rows, uncounted };
+}
+
+// ---------- summary ----------
+
+export interface Window {
+  sessions: number;
+  sets: number;
+  bests: number;
+  /** Median session length in minutes. */
+  minutes?: number;
+}
+
+/** The last `days` and the `days` before them, for "vs before" comparisons. */
+export function windows(db: DB, days = 28): { now: Window; before: Window } {
+  const bests = db.exercises.filter((e) => !e.oneoff).flatMap((ex) => series(db, ex.id).filter((p) => p.bests.length).map((p) => ({ date: p.date, n: p.bests.length })));
+  const win = (from: number, to: number): Window => {
+    const ss = logged(db).filter((s) => daysBetween(s.date) >= from && daysBetween(s.date) < to);
+    const mins = ss
+      .map((s) => (new Date(s.end!).getTime() - new Date(s.date).getTime()) / 60000)
+      .filter((x) => x > 5 && x < 240)
+      .sort((a, b) => a - b);
+    return {
+      sessions: ss.length,
+      sets: ss.reduce((a, s) => a + s.entries.reduce((b, e) => b + e.sets.length, 0), 0),
+      bests: bests.filter((b) => daysBetween(b.date) >= from && daysBetween(b.date) < to).reduce((a, b) => a + b.n, 0),
+      minutes: mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : undefined,
+    };
+  };
+  return { now: win(0, days), before: win(days, days * 2) };
 }
 
 /** Monday of the week containing d (local time). */
@@ -460,30 +679,28 @@ export function tips(db: DB): Tip[] {
   }
 
   for (const ex of db.exercises) {
+    if (ex.archived || ex.oneoff) continue;
     const p = series(db, ex.id).filter((x) => !x.approx);
     if (!p.length || daysBetween(p[p.length - 1].date) > 45) continue;
     const stuck = stalledFor(p);
-    if (stuck >= 4) {
-      const text = atMax(ex, p[p.length - 1].top.w)
-        ? `${ex.name} is at the machine's max (${fmtW(ex.max!)} kg) and hasn't beaten its best in ${stuck} sessions. Add a rep at a time, slow the lowering down, or swap to a harder variation.`
-        : `${ex.name} hasn't beaten its best in ${stuck} sessions. Drop one step (${fmtW(ex.inc)} kg) and build the reps back up.`;
-      out.push({ id: `stall-${ex.id}`, tone: "nudge", ex: ex.id, text });
-      continue;
-    }
-    const month = p.filter((x) => daysBetween(x.date) <= 30 && x.mode === "normal");
-    const older = p.filter((x) => daysBetween(x.date) > 30 && x.mode === "normal");
-    if (month.length && older.length) {
-      const gain = Math.max(...month.map((x) => x.top.w)) - Math.max(...older.slice(-3).map((x) => x.top.w));
-      if (gain > 0) out.push({ id: `gain-${ex.id}`, tone: "good", ex: ex.id, text: `${ex.name} is up ${fmtW(gain)} kg on the top set this month.` });
-    }
+    if (stuck < 4) continue;
+    const w = p[p.length - 1].entry.sets[0]?.w ?? 0;
+    const down = ex.kind === "dumbbell" ? stepDown(ex, w) : Math.max(0, +(w - ex.inc).toFixed(2));
+    const text = atMax(ex, w)
+      ? `${ex.name} is at the machine's max (${fmtW(ex.max!)} kg) and hasn't set a new best in ${stuck} sessions. Add a rep at a time, slow the lowering down, or swap to a harder variation.`
+      : down < w
+        ? `${ex.name} hasn't set a new best in ${stuck} sessions. Drop the first set to ${fmtW(down)} kg and build the reps back up.`
+        : `${ex.name} hasn't set a new best in ${stuck} sessions. Try a different rep goal or a variation for a few weeks.`;
+    out.push({ id: `stall-${ex.id}`, tone: "nudge", ex: ex.id, text });
   }
 
-  const g = setsByGroup(db, 28);
-  const pull = g.back + g.traps + g.biceps;
-  const push = g.chest + g.shoulders + g.triceps;
+  const { rows } = muscleSets(db, 28);
+  const sum = (ms: Muscle[]) => ms.reduce((a, m) => a + rows[m].total, 0);
+  const pull = Math.round(sum(PULL));
+  const push = Math.round(sum(PUSH));
   if (pull + push >= 20) {
-    if (push > pull * 1.6) out.push({ id: "bal", tone: "nudge", text: `${push} pushing sets vs ${pull} pulling in 4 weeks. More pulling evens it out.` });
-    else if (pull > push * 1.6) out.push({ id: "bal", tone: "nudge", text: `${pull} pulling sets vs ${push} pushing in 4 weeks. More pushing evens it out.` });
+    if (push > pull * 1.6) out.push({ id: "bal", tone: "nudge", text: `About ${push} pushing sets vs ${pull} pulling in 4 weeks. More pulling evens it out.` });
+    else if (pull > push * 1.6) out.push({ id: "bal", tone: "nudge", text: `About ${pull} pulling sets vs ${push} pushing in 4 weeks. More pushing evens it out.` });
   }
 
   // Six straight weeks of 2+ sessions without a light one.

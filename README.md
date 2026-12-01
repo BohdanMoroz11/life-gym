@@ -35,7 +35,10 @@ A personal gym log built to replace a messy phone note. It remembers what you di
 - **Week streaks, not day streaks.** After 14+ days off, it suggests a light session.
 
 **Progress**
-- A six-month training calendar, sets per muscle over the last 4 weeks (gaps stand out), and a chart with the full history for each exercise.
+- A six-month training calendar, sets per muscle per week (main muscles count a full set, helpers half; tap a muscle to see which exercises feed it), and recent bests.
+- Per-exercise charts with one line per set: strength (weight and reps folded together), weight, reps or volume. Trends count every set, so a rep gain on the second set shows up too.
+- The history of any exercise is one tap away mid-session.
+- Dumbbells step through a real rack (1–10 kg by 1, then 2.5 kg jumps); light sessions round to weights you can actually pick up.
 - Rule-based tips: stalled lifts, gains this month, push/pull balance, when to go light.
 
 **Setup**

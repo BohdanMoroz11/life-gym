@@ -1,6 +1,26 @@
 // The contract between server and UI. The whole database is one small JSON document (data/gym.json).
 
-export type Group = "back" | "traps" | "biceps" | "chest" | "shoulders" | "triceps" | "core" | "legs" | "other";
+/** Muscles, fine enough to tell lats from upper back and abs from obliques. */
+export type Muscle =
+  | "chest"
+  | "front-delts"
+  | "side-delts"
+  | "rear-delts"
+  | "lats"
+  | "upper-back"
+  | "traps"
+  | "lower-back"
+  | "biceps"
+  | "forearms"
+  | "triceps"
+  | "abs"
+  | "obliques"
+  | "quads"
+  | "hamstrings"
+  | "glutes"
+  | "calves";
+/** What an exercise works: 1 = a main target (a set counts as a full set), 0.5 = it helps (half a set). */
+export type Work = Partial<Record<Muscle, 1 | 0.5>>;
 /** stack = pin-selected weight stack, plates = plate-loaded machine. */
 export type Kind = "stack" | "plates" | "cable" | "dumbbell" | "barbell" | "bodyweight";
 /** light = sick, deloading, coming back: scaled-down targets, kept out of stats, never moves next time. */
@@ -15,7 +35,7 @@ export type Color = "blue" | "red" | "yellow" | "chalk";
 export interface Exercise {
   id: string;
   name: string; // proper name, e.g. "Lat pulldown"; equipment is shown separately
-  group: Group;
+  muscles: Work;
   kind: Kind;
   inc: number; // kg added by "+weight" next time; stack and cable steppers move by it too
   aim: number; // default rep goal for a new set
